@@ -135,7 +135,7 @@
 \begin{tabularx}{\linewidth}{L r} \\
   \textbf{\huge \name} & \href{tel:+919109390625}{+91 9109390625}\\
   {\href{https://www.leetcode.com/priyxansh20}{\underline{leetcode.com/priyxansh20}}} {\small $\rightarrow$} & \href{mailto:\emaila}{\underline{priyansh.sen2106@gmail.com}} {\small $\rightarrow$} \\
-  Software Development Engineer - 2 | Pattern Technologies & \href{https://priyansh-portfolio-phi.vercel.app}{\underline{portfolio}} {\small $\rightarrow$}\\
+  Software Development Engineer - 2 | Pattern Technologies & \href{https://priyansh-deskfolio.vercel.app}{\underline{portfolio}} {\small $\rightarrow$}\\
   Distributed Systems Enthusiast & \href{https://github.com/priyanshsen19}{\underline{github.com/priyanshsen19}} {\small $\rightarrow$} \\  
   {} & \href{https://www.linkedin.com/in/priyanshsen21/}{\underline{linkedin.com/in/priyanshsen21}} {\small $\rightarrow$}
 \end{tabularx}
@@ -210,20 +210,25 @@ outs while maintaining eventual consistency across distributed services.
 %-----------PROJECTS-----------------
 \section{\textbf{Projects}}
 \resumeSubHeadingListStart  
+
+    \resumeProject
+    {BatteryPass --- Digital Battery Passport Platform \href{https://github.com/priyanshsen19/BatteryPassportPlatform}{\underline{GitHub}} {\small $\rightarrow$}}
+    {Microservices platform for digital battery passports, document management, RBAC, and event-driven notifications}
+    {Sep 2026}{}
+    \resumeItemListStart
+      \item Architected and shipped a microservices platform using Node.js 22, TypeScript, Express, Next.js, React, MongoDB, Kafka, and AWS S3; separated auth, passport, document, and notification services with independent data ownership.
+      \item Implemented JWT authentication with RBAC, battery passport CRUD/search/filtering, secure S3 document storage with pre-signed URLs, and Kafka-based domain events for asynchronous notifications.
+      \item Containerized the full stack with Docker Compose and LocalStack; added GitHub Actions CI, Jest/Supertest integration tests, Zod validation, Swagger API documentation, health checks, and deployed the web app and backend services.
+    \resumeItemListEnd
+
     \resumeProject
     {LastMinPrep --- Full-stack SaaS Platform \href{https://github.com/priyanshsen19/LastMinPrep}{\underline{GitHub}} {\small $\rightarrow$}}
     {Full-stack web app: guest sessions $\rightarrow$ user accounts, AI interview coaching, admin analytics}
     {Aug 2026}{}
     \resumeItemListStart
-      \item Architected production-ready web app with custom authentication (scrypt password hashing, HMAC-signed httpOnly session cookies, zero external auth services); implemented dual-mode identity system (ephemeral guest UUIDs + persistent registered accounts with atomic prep migration on signup); built admin analytics dashboard tracking 4 metrics (signups, visits, guest sessions, feature adoption); tech stack: Next.js 16, React 19, Prisma 7 (pg driver adapter), PostgreSQL (Supabase), Gemini AI; enforced security via prompt-injection defense, rate-limiting, parameterized queries, and cross-user isolation; deployed with TypeScript
-    \resumeItemListEnd
-
-  \resumeProject
-    {EcomProductsEvaluator --- Microservices Monorepo \href{https://github.com/priyanshsen19/EcomProductsEvaluator}{\underline{GitHub}} {\small $\rightarrow$}}
-    {Full-stack e-commerce platform with custom DSL rule engine and WooCommerce integration}
-    {Oct 2025}{}
-    \resumeItemListStart
-      \item Devised a TypeScript microservice (product-service, segment-service, frontend) with WooCommerce REST API ingestion, cron-based sync every 3 hours, and custom DSL rule engine compiling text-based segment rules into MongoDB queries; deployed on Railway and Rendered with OpenAPI documentation.
+      \item Architected production-ready web app with custom authentication (scrypt password hashing, HMAC-signed httpOnly session cookies, zero external auth services); implemented dual-mode identity system (ephemeral guest UUIDs + persistent registered accounts with atomic prep migration on signup).
+      \item Built admin analytics tracking signups, visits, guest sessions, and feature adoption; integrated Gemini AI for interview coaching using Next.js 16, React 19, Prisma 7, PostgreSQL (Supabase), and TypeScript.
+      \item Enforced prompt-injection defense, rate limiting, parameterized queries, and cross-user isolation, with a security-first architecture for multi-user data and AI workflows.
     \resumeItemListEnd
 
 \vspace{-2mm}
