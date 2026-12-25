@@ -21,9 +21,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
+from urllib.parse import quote
 
 SIGNED_URL_TTL_SECONDS = 60 * 60          # links in API responses live 1h
 TOKEN_CACHE_TTL_SECONDS = 5 * 60          # verified JWT -> user_id cache
+DB_TIMEOUT_SECONDS = 15                   # the client's default is 120s, enough to pin a worker thread
 
 
 class AuthError(Exception):
@@ -60,8 +62,10 @@ class ResumeStore:
         self._token_cache: Dict[str, tuple] = {}
         self.client = None
         if self.enabled:
-            from supabase import create_client
-            self.client = create_client(url, service_key)
+            from supabase import ClientOptions, create_client
+            self.client = create_client(
+                url, service_key, options=ClientOptions(postgrest_client_timeout=DB_TIMEOUT_SECONDS)
+            )
             print(f"[STORE] Supabase enabled (bucket={bucket}, ttl={ttl_hours}h)")
         else:
             print("[STORE] Supabase not configured; using local ./resumes folder")
@@ -90,20 +94,28 @@ class ResumeStore:
     def _upload(self, path: str, data: bytes, content_type: str) -> None:
         self._storage().upload(path, data, {"content-type": content_type, "upsert": "true"})
 
-    def _signed(self, path: Optional[str], download_name: Optional[str] = None) -> Optional[str]:
-        if not path:
-            return None
-        options = {"download": download_name} if download_name else None
-        resp = self._storage().create_signed_url(path, SIGNED_URL_TTL_SECONDS, options)
-        return resp.get("signedURL") or resp.get("signedUrl")
+    def urls_for(self, recs: List[ResumeRecord]) -> List[dict]:
+        """Signed URLs for each record, in order. Blocking, but one request however many records."""
+        paths = [p for r in recs for p in (r.pdf_path, r.tex_path) if p]
+        signed: Dict[str, Optional[str]] = {}
+        if paths:
+            for item in self._storage().create_signed_urls(paths, SIGNED_URL_TTL_SECONDS):
+                # An object missing from the bucket comes back with a null URL.
+                signed[item["path"]] = item.get("signedURL")
 
-    def urls_for(self, rec: ResumeRecord) -> dict:
-        pdf_name = Path(rec.pdf_path).name if rec.pdf_path else None
-        return {
-            "pdf_url": self._signed(rec.pdf_path),
-            "pdf_download_url": self._signed(rec.pdf_path, pdf_name),
-            "tex_url": self._signed(rec.tex_path, Path(rec.tex_path).name),
-        }
+        def attachment(path: Optional[str]) -> Optional[str]:
+            # `download` is not part of the signature, so one signed URL serves both uses.
+            url = signed.get(path)
+            return f"{url}&download={quote(Path(path).name)}" if url else None
+
+        return [
+            {
+                "pdf_url": signed.get(r.pdf_path),
+                "pdf_download_url": attachment(r.pdf_path),
+                "tex_url": attachment(r.tex_path),
+            }
+            for r in recs
+        ]
 
     # ------------------------------------------------------------------ CRUD
     def save(self, user_id: str, company: str, role: str, folder: str,
