@@ -11,7 +11,7 @@ import tempfile
 import shutil
 import asyncio
 import hmac
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Optional, List
 from datetime import datetime
@@ -341,8 +341,8 @@ async def compile_tex_to_pdf(tex_content: str, output_tex_path: Path) -> Path:
 async def compile_with_repair(tex_content: str, output_tex_path: Path, base_resume: str = DEFAULT_RESUME) -> Path:
     """Compile; on failure ask Gemini to repair the LaTeX and retry.
 
-    The .tex on disk always reflects the last attempt, so a failed run can be
-    inspected or fixed by hand and recompiled.
+    The .tex on disk always reflects the last attempt, so in local mode a failed
+    run can be inspected or fixed by hand and recompiled.
     """
     last_error: Optional[LatexCompileError] = None
 
@@ -452,13 +452,29 @@ async def _records_out(recs: List[ResumeRecord]) -> List[ResumeOut]:
     ]
 
 
-async def _persist(user_id: Optional[str], company: str, role: str, folder: Path,
+@contextmanager
+def _work_folder(folder_name: str):
+    """Where one request writes its .tex/.pdf.
+
+    Local mode: the persistent `folder_name` under OUTPUT_DIR. Supabase mode: a
+    private scratch folder, removed afterwards. It must not be shared, because
+    different users can be working on the same company + role at the same time.
+    """
+    if store.enabled:
+        with tempfile.TemporaryDirectory(prefix="job_", dir=OUTPUT_DIR, ignore_cleanup_errors=True) as tmp:
+            yield Path(tmp)
+    else:
+        folder = OUTPUT_DIR / folder_name
+        folder.mkdir(parents=True, exist_ok=True)
+        yield folder
+
+
+async def _persist(user_id: Optional[str], company: str, role: str, folder_name: str,
                    tex_path: Path, pdf_path: Path, resume_id: Optional[str] = None) -> ResumeOut:
-    """Supabase mode: upload + row, then drop the local scratch copy. Local mode: describe the folder."""
+    """Supabase mode: upload + row. Local mode: describe the folder."""
     if not store.enabled:
-        return _local_resume_out(folder)
-    rec = await run_sync(store.save, user_id, company, role, folder.name, tex_path, pdf_path, resume_id)
-    shutil.rmtree(folder, ignore_errors=True)
+        return _local_resume_out(tex_path.parent)
+    rec = await run_sync(store.save, user_id, company, role, folder_name, tex_path, pdf_path, resume_id)
     return (await _records_out([rec]))[0]
 
 
@@ -521,12 +537,11 @@ async def tailor_resume(
     print("[TAILOR] Gemini API call completed")
 
     safe_company, safe_role = _safe_name(company), _safe_name(role)
-    output_folder = OUTPUT_DIR / f"{safe_company}_{safe_role}"
-    output_folder.mkdir(parents=True, exist_ok=True)
-    output_tex_path = output_folder / f"{RESUME_FILE_PREFIX}_{safe_company}.tex"
-
-    pdf_path = await compile_with_repair(tailored_tex, output_tex_path, base_resume)
-    resume = await _persist(user_id, company, role, output_folder, output_tex_path, pdf_path)
+    folder_name = f"{safe_company}_{safe_role}"
+    with _work_folder(folder_name) as work_folder:
+        output_tex_path = work_folder / f"{RESUME_FILE_PREFIX}_{safe_company}.tex"
+        pdf_path = await compile_with_repair(tailored_tex, output_tex_path, base_resume)
+        resume = await _persist(user_id, company, role, folder_name, output_tex_path, pdf_path)
 
     return StatusResponse(status="success", message=f"Resume tailored for {company} - {role}", resume=resume)
 
@@ -575,12 +590,10 @@ async def recompile_resume(
     base_resume = await base_resume_for(user_id)
     tex_content = await run_sync(prepare_tex, tex_content, base_resume, False, executor=compile_executor)
 
-    output_folder = OUTPUT_DIR / folder_name
-    output_folder.mkdir(parents=True, exist_ok=True)
-    output_tex_path = output_folder / tex_name
-
-    pdf_path = await compile_with_repair(tex_content, output_tex_path, base_resume)
-    resume = await _persist(user_id, company, role, output_folder, output_tex_path, pdf_path, resume_id)
+    with _work_folder(folder_name) as work_folder:
+        output_tex_path = work_folder / tex_name
+        pdf_path = await compile_with_repair(tex_content, output_tex_path, base_resume)
+        resume = await _persist(user_id, company, role, folder_name, output_tex_path, pdf_path, resume_id)
 
     return StatusResponse(status="success", message="Resume recompiled successfully", resume=resume)
 
