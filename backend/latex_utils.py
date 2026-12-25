@@ -15,7 +15,12 @@ hand-edited .tex file).
         -> assemble_document()        template preamble + body + \\end{document}
 """
 
+import os
 import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
 from typing import Optional, Tuple
 
 # ---------------------------------------------------------------------------
@@ -402,6 +407,66 @@ def prepare_tex(raw_output: str, template_tex: str, use_template_preamble: bool 
             preamble = template_preamble
 
     return assemble_document(preamble, body)
+
+
+# ---------------------------------------------------------------------------
+# Running pdflatex
+# ---------------------------------------------------------------------------
+
+# The only variables pdflatex gets. The server's own hold API and database keys.
+_TEX_ENV_NAMES = {
+    "HOME", "LANG", "TMPDIR", "TEXINPUTS",
+    "SYSTEMROOT", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "USERPROFILE", "TEMP", "TMP",  # Windows / MiKTeX
+}
+_TEX_ENV_PREFIXES = ("LC_", "TEXMF")
+_NOBODY = 65534
+
+
+def _tex_env() -> dict:
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() in _TEX_ENV_NAMES or k.startswith(_TEX_ENV_PREFIXES)}
+    # Refuse absolute, parent and hidden paths. Not sufficient alone: TeX checks
+    # a name before expanding variables such as $SELFAUTOPARENT in it.
+    env["openin_any"] = env["openout_any"] = "p"
+
+    # Prepend every known TeX Live / MacTeX bin dir to PATH.
+    candidates = ["/Library/TeX/texbin"]
+    candidates += sorted((str(p) for p in Path("/usr/local/texlive").glob("*/bin/*")), reverse=True)
+    existing = [c for c in candidates if Path(c).is_dir()]
+    env["PATH"] = ":".join(existing + [os.environ.get("PATH", "")])
+    return env
+
+
+def run_pdflatex(tex_path: Path, timeout: Optional[float] = None) -> subprocess.CompletedProcess:
+    """Compile `tex_path`, leaving the .pdf and .log next to it.
+
+    The .tex is untrusted (uploaded, or written by the model from a pasted JD),
+    so it is compiled in a throwaway folder that holds nothing else. When the
+    server runs as root, as it does in the Docker image, pdflatex runs as
+    `nobody`: the kernel then keeps it out of the server's environment (/proc)
+    and private files. Without root (local development) only TeX's own, weaker
+    path check applies.
+    """
+    env = _tex_env()
+    with tempfile.TemporaryDirectory(prefix="tex_") as tmp:
+        work = Path(tmp)
+        shutil.copyfile(tex_path, work / "resume.tex")
+        as_nobody = {}
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            os.chown(work, _NOBODY, _NOBODY)
+            os.chmod(work / "resume.tex", 0o644)
+            env["HOME"] = env["TMPDIR"] = tmp
+            as_nobody = {"user": _NOBODY, "group": _NOBODY, "extra_groups": []}
+
+        result = subprocess.run(
+            ["pdflatex", "-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", "resume.tex"],
+            cwd=work, env=env, timeout=timeout,
+            capture_output=True, text=True, errors="replace", **as_nobody,
+        )
+        for ext in (".pdf", ".log"):
+            if (work / f"resume{ext}").exists():
+                shutil.copyfile(work / f"resume{ext}", tex_path.with_suffix(ext))
+        return result
 
 
 def latex_error_from_log(log_content: str) -> str:

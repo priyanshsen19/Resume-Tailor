@@ -25,7 +25,7 @@ import google.generativeai as genai
 from PIL import Image
 import io
 
-from latex_utils import prepare_tex, latex_error_from_log
+from latex_utils import prepare_tex, latex_error_from_log, run_pdflatex
 from gemini_pool import pool_from_env, AllKeysExhausted, ModelUnavailable
 from resume_store import store_from_env, AuthError, ResumeRecord
 
@@ -47,15 +47,6 @@ class LatexCompileError(Exception):
         super().__init__(f"LaTeX compilation error: {detail}")
         self.detail = detail
 
-
-def _tex_env() -> dict:
-    """Environment with every known TeX Live / MacTeX bin dir prepended to PATH."""
-    env = os.environ.copy()
-    candidates = ["/Library/TeX/texbin"]
-    candidates += sorted((str(p) for p in Path("/usr/local/texlive").glob("*/bin/*")), reverse=True)
-    existing = [c for c in candidates if Path(c).is_dir()]
-    env["PATH"] = ":".join(existing + [env.get("PATH", "")])
-    return env
 
 TEST_MODE = os.getenv("TEST_MODE", "false").lower() == "true"
 
@@ -297,19 +288,7 @@ def _compile_tex_sync(tex_content: str, output_tex_path: Path) -> Path:
 
     try:
         print(f"[COMPILE] Starting pdflatex compilation for {output_tex_path.name}")
-        result = subprocess.run(
-            [
-                "pdflatex",
-                "-interaction=nonstopmode",
-                "-halt-on-error",
-                "-output-directory=" + str(output_tex_path.parent),
-                str(output_tex_path),
-            ],
-            capture_output=True,
-            timeout=90,
-            text=True,
-            env=_tex_env(),
-        )
+        result = run_pdflatex(output_tex_path, timeout=90)
     except subprocess.TimeoutExpired:
         raise LatexCompileError("PDF compilation timed out (>90s)")
     except FileNotFoundError:
@@ -572,7 +551,7 @@ async def recompile_resume(
                 raise HTTPException(status_code=404, detail="No .tex file in that folder")
             existing = _local_resume_out(folder)
             company, role, folder_name = existing.company, existing.role, folder.name
-            tex_name = tex_files[0].name if tex_files else (tex_file.filename or f"{RESUME_FILE_PREFIX}.tex")
+            tex_name = tex_files[0].name if tex_files else f"{RESUME_FILE_PREFIX}.tex"
             tex_content = uploaded_tex or tex_files[0].read_text(encoding="utf-8", errors="replace")
     else:
         if not uploaded_tex or not company or not role:

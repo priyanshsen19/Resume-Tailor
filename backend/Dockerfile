@@ -13,7 +13,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # template requires; pictures provides tikz for tcolorbox's `most` libraries.
 # lmodern = pdflatex support for Latin Modern (cfr-lm sits on it) - Debian ships
 # it separately from fonts-lmodern (OpenType only) and only as a Recommends.
-# cm-super = Type1 versions of T1-encoded Computer Modern (vector, not bitmap).
+# cm-super = Type1 versions of T1-encoded Computer Modern. The -minimal package
+# lacks sizes the template uses; TeX then builds bitmap fonts on every compile
+# (slow) and text copied out of the PDF loses ligatures ("notifications").
 RUN apt-get update && apt-get install -y --no-install-recommends \
         texlive-latex-base \
         texlive-latex-recommended \
@@ -22,7 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         texlive-fonts-extra \
         texlive-pictures \
         lmodern \
-        cm-super-minimal \
+        cm-super \
         curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

@@ -5,13 +5,11 @@ TeX package the template needs is missing, so a broken image never ships.
 
     python selftest_latex.py
 """
-import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from latex_utils import prepare_tex, latex_error_from_log
+from latex_utils import prepare_tex, latex_error_from_log, run_pdflatex
 
 template = (Path(__file__).parent / "templates" / "default_resume.tex").read_text()
 tex = prepare_tex(template, template, use_template_preamble=True)
@@ -19,11 +17,7 @@ tex = prepare_tex(template, template, use_template_preamble=True)
 with tempfile.TemporaryDirectory() as tmp:
     tex_path = Path(tmp) / "selftest.tex"
     tex_path.write_text(tex)
-    result = subprocess.run(
-        ["pdflatex", "-interaction=nonstopmode", "-halt-on-error",
-         f"-output-directory={tmp}", str(tex_path)],
-        capture_output=True, text=True, env=os.environ.copy(),
-    )
+    result = run_pdflatex(tex_path)
     pdf = tex_path.with_suffix(".pdf")
     if result.returncode != 0 or not pdf.exists():
         log = tex_path.with_suffix(".log")
