@@ -3,6 +3,7 @@ import Head from 'next/head';
 import styles from '../styles/Home.module.css';
 import { api, errorMessage, getAccessCode, setAccessCode } from '../lib/api';
 import { ensureSession } from '../lib/supabase';
+import { resumesMessage } from '../lib/resumesMessage.mjs';
 import Dropzone from '../components/Dropzone';
 import Progress from '../components/Progress';
 import ResultPanel from '../components/ResultPanel';
@@ -236,11 +237,6 @@ export default function Home() {
   };
 
   const selectedResume = resumes.find((r) => r.id === selectedId);
-  // Never let an unreachable server look like an empty history.
-  const resumesNotice = resumesError
-    || (backend === 'offline' && 'The server is not responding, so your resumes could not be loaded.')
-    || (backend !== 'online' && 'Waiting for the server…')
-    || null;
   const showBackendPill = backend === 'waking' || backend === 'offline';
 
   return (
@@ -373,7 +369,7 @@ export default function Home() {
                 <div className={styles.field}>
                   <label className={styles.label} htmlFor="resumeSelect">Resume</label>
                   <select id="resumeSelect" className={styles.select} value={selectedId} onChange={(e) => { setSelectedId(e.target.value); setError(null); }}>
-                    <option value="">{loadingResumes ? 'Loading…' : resumes.length ? 'Choose a resume…' : resumesNotice ? 'Resumes not loaded' : 'No recent resumes'}</option>
+                    <option value="">{loadingResumes ? 'Loading…' : resumes.length ? 'Choose a resume…' : resumesError || backend !== 'online' ? 'Resumes not loaded' : 'No recent resumes'}</option>
                     {resumes.map((r) => (
                       <option key={r.id} value={r.id}>{r.company} · {r.role}</option>
                     ))}
@@ -421,7 +417,7 @@ export default function Home() {
 
           <aside className={styles.aside}>
             {unlocked() ? (
-              <RecentResumes resumes={resumes} loading={loadingResumes} notice={resumesNotice} onRecompile={useForRecompile} onDelete={deleteResume} onRefresh={loadResumes} />
+              <RecentResumes resumes={resumes} message={resumesMessage({ count: resumes.length, loading: loadingResumes, error: resumesError, backend })} onRecompile={useForRecompile} onDelete={deleteResume} onRefresh={loadResumes} />
             ) : (
               <section className={`${styles.card} ${styles.cardPad}`}>
                 <div className={styles.cardTitle}><span>Recent resumes</span></div>
