@@ -33,7 +33,13 @@ from resume_store import store_from_env, AuthError, ResumeRecord
 from dotenv import load_dotenv
 load_dotenv()
 
-executor = ThreadPoolExecutor(max_workers=2)
+# Blocking work must never run on the event loop: while it does, nothing else is
+# served, /health included, and the host restarts the instance after a few
+# failed checks. Each kind of work has its own pool so that slow Gemini calls
+# (up to minutes) cannot starve sign-in and history requests.
+io_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="io")            # Supabase
+gemini_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="gemini")
+compile_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="compile")  # CPU-bound: pdflatex
 
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
 # How many times to ask Gemini to fix its own LaTeX if pdflatex rejects it.
@@ -320,10 +326,14 @@ def _cleanup_aux_files(output_tex_path: Path) -> None:
                 print(f"[DEBUG] Could not delete {aux_file}: {e}")
 
 
+async def run_sync(fn, *args, executor: ThreadPoolExecutor = io_executor):
+    """Run blocking `fn` in a worker thread."""
+    return await asyncio.get_running_loop().run_in_executor(executor, fn, *args)
+
+
 async def compile_tex_to_pdf(tex_content: str, output_tex_path: Path) -> Path:
     """Compile once; raises LatexCompileError (not HTTPException) on failure."""
-    loop = asyncio.get_event_loop()
-    pdf_path = await loop.run_in_executor(executor, _compile_tex_sync, tex_content, output_tex_path)
+    pdf_path = await run_sync(_compile_tex_sync, tex_content, output_tex_path, executor=compile_executor)
     _cleanup_aux_files(output_tex_path)
     return pdf_path
 
@@ -334,7 +344,6 @@ async def compile_with_repair(tex_content: str, output_tex_path: Path, base_resu
     The .tex on disk always reflects the last attempt, so a failed run can be
     inspected or fixed by hand and recompiled.
     """
-    loop = asyncio.get_event_loop()
     last_error: Optional[LatexCompileError] = None
 
     for attempt in range(MAX_LATEX_REPAIR_ATTEMPTS + 1):
@@ -346,8 +355,8 @@ async def compile_with_repair(tex_content: str, output_tex_path: Path, base_resu
                 break
             print(f"[REPAIR] Attempt {attempt + 1}/{MAX_LATEX_REPAIR_ATTEMPTS}: asking Gemini to fix LaTeX")
             try:
-                tex_content = await loop.run_in_executor(
-                    executor, repair_latex_with_gemini, tex_content, e.detail, base_resume
+                tex_content = await run_sync(
+                    repair_latex_with_gemini, tex_content, e.detail, base_resume, executor=gemini_executor
                 )
             except Exception as repair_err:
                 print(f"[REPAIR] Gemini repair failed: {repair_err}")
@@ -360,10 +369,6 @@ async def compile_with_repair(tex_content: str, output_tex_path: Path, base_resu
 # ---------------------------------------------------------------------------
 # Auth + persistence helpers
 # ---------------------------------------------------------------------------
-
-async def run_sync(fn, *args):
-    return await asyncio.get_event_loop().run_in_executor(executor, fn, *args)
-
 
 async def require_access_code(x_access_code: Optional[str] = Header(None)) -> None:
     """Gate every app route behind the shared ACCESS_CODE when one is configured."""
@@ -435,12 +440,16 @@ def _validate_template(tex: str) -> str:
     return prepared
 
 
-def _record_out(rec: ResumeRecord) -> ResumeOut:
-    return ResumeOut(
-        id=rec.id, company=rec.company, role=rec.role, folder=rec.folder,
-        created_at=rec.created_at, updated_at=rec.updated_at, expires_at=rec.expires_at,
-        **store.urls_for(rec),
-    )
+async def _records_out(recs: List[ResumeRecord]) -> List[ResumeOut]:
+    urls = await run_sync(store.urls_for, recs)
+    return [
+        ResumeOut(
+            id=rec.id, company=rec.company, role=rec.role, folder=rec.folder,
+            created_at=rec.created_at, updated_at=rec.updated_at, expires_at=rec.expires_at,
+            **rec_urls,
+        )
+        for rec, rec_urls in zip(recs, urls)
+    ]
 
 
 async def _persist(user_id: Optional[str], company: str, role: str, folder: Path,
@@ -450,7 +459,7 @@ async def _persist(user_id: Optional[str], company: str, role: str, folder: Path
         return _local_resume_out(folder)
     rec = await run_sync(store.save, user_id, company, role, folder.name, tex_path, pdf_path, resume_id)
     shutil.rmtree(folder, ignore_errors=True)
-    return _record_out(rec)
+    return (await _records_out([rec]))[0]
 
 
 async def _purge_loop():
@@ -496,7 +505,7 @@ async def tailor_resume(
             raise HTTPException(status_code=400, detail="Maximum 3 images per JD")
         for img in jd_images:
             img_data = await img.read()
-            extracted_texts.append(await run_sync(extract_text_from_image, img_data))
+            extracted_texts.append(await run_sync(extract_text_from_image, img_data, executor=gemini_executor))
 
     final_jd = jd_text or ""
     if extracted_texts:
@@ -506,7 +515,9 @@ async def tailor_resume(
 
     base_resume = await base_resume_for(user_id)
     print(f"[TAILOR] Starting Gemini API call for {company} - {role}")
-    tailored_tex = await run_sync(tailor_resume_with_gemini, final_jd, company, role, base_resume)
+    tailored_tex = await run_sync(
+        tailor_resume_with_gemini, final_jd, company, role, base_resume, executor=gemini_executor
+    )
     print("[TAILOR] Gemini API call completed")
 
     safe_company, safe_role = _safe_name(company), _safe_name(role)
@@ -562,7 +573,7 @@ async def recompile_resume(
 
     # Keep the file's own (possibly hand-edited) preamble; sanitise the body.
     base_resume = await base_resume_for(user_id)
-    tex_content = prepare_tex(tex_content, base_resume, use_template_preamble=False)
+    tex_content = await run_sync(prepare_tex, tex_content, base_resume, False, executor=compile_executor)
 
     output_folder = OUTPUT_DIR / folder_name
     output_folder.mkdir(parents=True, exist_ok=True)
@@ -579,7 +590,7 @@ async def list_resumes(user_id: Optional[str] = Depends(current_user)):
     """The caller's recent resumes (newest first), with fresh signed URLs."""
     if store.enabled:
         recs = await run_sync(store.list, user_id)
-        return {"resumes": [_record_out(r).model_dump() for r in recs]}
+        return {"resumes": [r.model_dump() for r in await _records_out(recs)]}
 
     items = []
     if OUTPUT_DIR.exists():
@@ -644,7 +655,7 @@ async def put_template(
     if not tex or not tex.strip():
         raise HTTPException(status_code=400, detail="Provide the LaTeX as text or a .tex file")
 
-    prepared = await run_sync(_validate_template, tex)
+    prepared = await run_sync(_validate_template, tex, executor=compile_executor)
     if store.enabled:
         try:
             await run_sync(store.save_template, user_id, prepared)
