@@ -20,7 +20,7 @@ const expiresIn = (iso) => {
   return mins < 60 ? `${mins} min left` : `${Math.round(mins / 60)} h left`;
 };
 
-export default function RecentResumes({ resumes, loading, onRecompile, onDelete, onRefresh }) {
+export default function RecentResumes({ resumes, message, onRecompile, onDelete, onRefresh }) {
   return (
     <section className={`${styles.card} ${styles.cardPad}`}>
       <div className={styles.cardTitle}>
@@ -30,9 +30,8 @@ export default function RecentResumes({ resumes, loading, onRecompile, onDelete,
         </button>
       </div>
 
-      {resumes.length === 0 ? (
-        <div className={styles.empty}>{loading ? 'Loading…' : 'Nothing yet. Resumes you tailor show up here for 24 hours.'}</div>
-      ) : (
+      {message && <div className={styles.empty}>{message}</div>}
+      {resumes.length > 0 && (
         <div className={styles.list}>
           {resumes.map((r) => {
             const title = `${r.company} · ${r.role}`;
